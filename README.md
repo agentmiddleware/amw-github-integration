@@ -22,9 +22,13 @@ implementing `review(repo, pr_number, head_sha)` (see `amw_github/handlers.py`).
 
 ## Status
 
-Core built and tested (19 unit tests + live server smoke test). **Not yet live.**
-Remaining activation steps — private key generation, installation, webhook
-enablement, and confirming the AMW authorize endpoint — are listed in
+Core built and tested (29 unit tests + live server smoke tests, including
+the MCP upstream endpoint). **Not yet live.** The AMW endpoint question is
+settled: AMW governs a tool call via `POST /mcp`, and this service both
+calls it (governed backend) and serves as the registered upstream tool
+`github.engine_review` (its own `/mcp` endpoint). Remaining activation
+steps — private key generation, installation, webhook enablement, tool
+registration on the gateway, and a scoped permit — are listed in
 [docs/setup.md](docs/setup.md). Ownership and permissions are already fixed:
 the GitHub App, OAuth app, and this repo all belong to the `agentmiddleware`
 org, with Checks and Pull requests at Read & write. Nothing in this repo
@@ -50,8 +54,9 @@ No third-party Python packages.
 | `GITHUB_WEBHOOK_SECRET` | Webhook secret; signatures are rejected without a match |
 | `GITHUB_OAUTH_CLIENT_ID` / `GITHUB_OAUTH_CLIENT_SECRET` | OAuth App credentials for sign-in |
 | `AMW_API_BASE` | AMW API base, default `https://api.agentmiddleware.dev` |
-| `AMW_API_KEY` | AMW API key (`X-API-Key`). If unset, a local receipt backend runs and nothing is charged |
-| `AMW_AUTHORIZE_PATH` | AMW authorize endpoint path — **confirm against the live AMW v1.3.0 API before production** |
+| `AMW_API_KEY` | AMW API key (`X-API-Key`). Governed mode requires this **and** the two rows below; if any is missing, a local receipt backend runs and nothing is charged |
+| `AMW_PERMIT_ID` | Scoped AMW permit for the review tool (minted by the operator; no default) |
+| `AMW_TOOL_NAME` | The registered AMW upstream tool to call: `github.engine_review` (no default) |
 | `DELIVERY_STORE_PATH` | SQLite file for exactly-once delivery claims |
 | `HOST` / `PORT` | Listen address, default `0.0.0.0:8080` |
 
