@@ -12,20 +12,26 @@ GitHub (pull_request event)
         ├─ 1. DeliveryStore.claim(delivery_id)   [SQLite, exactly once]
         |        duplicate -> {"status": "duplicate"}, stop
         |
-        ├─ 2. AMW authorize                      [exactly once, economically]
+        ├─ 2. AMW governed tool call           [exactly once, economically]
         |        idempotency_key = sha256(installation|repo|pr|head_sha|action)
-        |        HttpAmwBackend: POST AMW_API_BASE + AMW_AUTHORIZE_PATH
-        |                        headers X-API-Key, Idempotency-Key
-        |        LocalReceiptBackend (no AMW key): local receipt digest,
-        |                        mode="local", nothing charged
+        |        GovernedAmwBackend: POST AMW_API_BASE + /mcp, JSON-RPC
+        |                        tools/call for github.engine_review, with
+        |                        permit + idempotency key in params._meta.
+        |                        A JSON-RPC error or isError=true is a
+        |                        DENIAL -> {"status": "denied"}, post nothing.
+        |        LocalReceiptBackend (AMW not fully configured): local
+        |                        receipt digest, mode="local", nothing charged
         |
-        ├─ 3. ReviewEngine.review()              [pluggable; default Null
-        |                                          engine -> neutral, never
-        |                                          a fabricated PASS]
+        ├─ 3a. Governed mode: AMW dispatches the call to the registered
+        |        upstream tool — this service's own POST /mcp endpoint
+        |        (mcp_server.py), where ReviewEngine.review() runs and the
+        |        check run is posted. The handler reports the dispatch
+        |        result and posts nothing itself.
         |
-        └─ 4. GitHubClient: create + complete check run (needs Checks: write)
-                 |
-                 v
+        └─ 3b. Local mode: ReviewEngine.review() runs here [pluggable;
+                 default Null engine -> neutral, never a fabricated PASS]
+                 and GitHubClient creates + completes the check run
+                 (needs Checks: write)
         response: {status, conclusion, receipt}
 ```
 
@@ -33,7 +39,8 @@ GitHub (pull_request event)
 
 | Module | Responsibility |
 |---|---|
-| `amw_github/server.py` | HTTP endpoints: `/health`, `/webhook`, `/auth/github/callback` |
+| `amw_github/server.py` | HTTP endpoints: `/health`, `/webhook`, `/mcp`, `/auth/github/callback` |
+| `amw_github/mcp_server.py` | The upstream side: this service as AMW's registered MCP tool `github.engine_review` |
 | `amw_github/webhook.py` | HMAC-SHA256 webhook signature verification |
 | `amw_github/dedupe.py` | Exactly-once delivery claims (SQLite, persistent) |
 | `amw_github/amw_client.py` | Idempotency keys + AMW authorization + receipts |
