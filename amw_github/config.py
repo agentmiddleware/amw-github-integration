@@ -14,9 +14,12 @@ class Config:
     github_oauth_client_secret: str = ""
     amw_api_base: str = "https://api.agentmiddleware.dev"
     amw_api_key: str = ""
-    # Path on the AMW API that authorizes one action. Configurable because it
-    # MUST be confirmed against the live AMW v1.3.0 API before production use.
-    amw_authorize_path: str = "/v1/actions/authorize"
+    # Governed tool-call configuration. No defaults for permit or tool:
+    # if any of AMW_API_KEY / AMW_PERMIT_ID / AMW_TOOL_NAME is missing, the
+    # service stays on the local receipt backend and says so in /health,
+    # rather than half-configuring a live (charging) path.
+    amw_permit_id: str = ""
+    amw_tool_name: str = ""
     host: str = "0.0.0.0"
     port: int = 8080
     delivery_store_path: str = "deliveries.sqlite3"
@@ -36,11 +39,16 @@ class Config:
             github_oauth_client_secret=os.environ.get("GITHUB_OAUTH_CLIENT_SECRET", ""),
             amw_api_base=os.environ.get("AMW_API_BASE", "https://api.agentmiddleware.dev").rstrip("/"),
             amw_api_key=os.environ.get("AMW_API_KEY", ""),
-            amw_authorize_path=os.environ.get("AMW_AUTHORIZE_PATH", "/v1/actions/authorize"),
+            amw_permit_id=os.environ.get("AMW_PERMIT_ID", ""),
+            amw_tool_name=os.environ.get("AMW_TOOL_NAME", ""),
             host=os.environ.get("HOST", "0.0.0.0"),
             port=int(os.environ.get("PORT", "8080")),
             delivery_store_path=os.environ.get("DELIVERY_STORE_PATH", "deliveries.sqlite3"),
         )
+
+    @property
+    def amw_governed_configured(self) -> bool:
+        return bool(self.amw_api_key and self.amw_permit_id and self.amw_tool_name)
 
     def missing_for_github_app(self) -> list[str]:
         missing = []
