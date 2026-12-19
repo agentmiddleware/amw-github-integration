@@ -33,15 +33,37 @@ org the same day (IDs and slugs preserved):
    `GITHUB_WEBHOOK_SECRET` to match, check **Active**, and subscribe to
    **Pull requests** events.
 7. **Install the app** on the target repositories.
-8. **Confirm the AMW authorize endpoint.** `AMW_AUTHORIZE_PATH` defaults to
-   `/v1/actions/authorize`; verify the real path/payload against the live
-   AMW v1.3.0 API (`X-API-Key` auth) before setting `AMW_API_KEY` in
-   production. Until then the service runs on the local receipt backend and
-   charges nothing.
-9. **Plug in a review engine** implementing
+8. ~~Confirm the AMW authorize endpoint~~ — **resolved Dec 19, 2026**: there
+   is no `/v1/actions/authorize` in AMW v1.3.0. AMW governs a tool call via
+   `POST /mcp` (JSON-RPC `tools/call`, permit + idempotency key in
+   `params._meta`). The integration was patched to that shape (v0.2.0):
+   `GovernedAmwBackend`, plus this service's own `/mcp` endpoint exposing
+   the tool **`github.engine_review`** for AMW to dispatch to.
+9. **Register the tool on the AMW gateway** (operator step, production is a
+   separate approval): deploy this service so its `/mcp` endpoint is
+   reachable, then point the gateway's upstream configuration at it —
+   `MCP_UPSTREAM_URL=https://<this-host>/mcp`,
+   `MCP_UPSTREAM_MULTI_TOOL_ENABLED=true`,
+   `MCP_UPSTREAM_TOOL_ALLOWLIST` including `github.engine_review`,
+   `MCP_UPSTREAM_CREDITS_PER_CALL` set to the per-review price.
+   ⚠️ The production gateway currently serves a *different* upstream
+   (financial tools) through its single upstream URL. Registering this
+   service as the upstream would displace it; the alternatives are
+   (a) host `github.engine_review` on that same upstream server, or
+   (b) gateway multi-upstream support. Decide before touching production;
+   staging first is the safe path.
+10. **Mint a scoped permit** for `github.engine_review` (operator step;
+    production mints need explicit approval) and set `AMW_API_KEY`,
+    `AMW_PERMIT_ID`, `AMW_TOOL_NAME=github.engine_review` in the
+    deployment secrets. Governed mode activates only when all three are
+    set; `/health` reports `amw_mode`.
+11. **Plug in a review engine** implementing
    `review(repo, pr_number, head_sha) -> {"conclusion", "summary"}` and pass a
-   configured `GitHubClient` into `handle_pull_request` (server wiring) so
-   check runs are posted.
+   configured `GitHubClient` into the server wiring so the upstream
+   `tools/call` posts check runs. Note AMW's own Engine Review Pass gate
+   counts `REVIEW:` markers only from OWNER/MEMBER/COLLABORATOR authors —
+   a verdict posted as `agent-middleware[bot]` is ignored by that gate, so
+   this integration reports verdicts as **check runs**, not review comments.
 
 ## Verify
 

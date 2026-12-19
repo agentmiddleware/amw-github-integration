@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "amw-github-integration"
-version = "0.1.0"
+version = "0.2.0"
 description = "Agent Middleware GitHub integration — Engine Review Pass for PR review and verification"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -15,4 +15,4 @@ dependencies = []
 amw-github-server = "amw_github.server:main"
 
 [tool.setuptools.packages.find]
-include = ["amw_github*"]
+include = ["amw_github"]
