@@ -46,5 +46,43 @@ class HandlerTests(unittest.TestCase):
         self.assertEqual(backend.calls, 0)
 
 
+class DenyingBackend:
+    mode = "amw"
+
+    def authorize(self, **kwargs):
+        return {"mode": "amw", "authorized": False, "denied": True,
+                "error": {"message": "permit denied"}}
+
+
+class GovernedBackend:
+    mode = "amw"
+
+    def authorize(self, **kwargs):
+        return {"mode": "amw", "authorized": True, "receipt_id": "rcpt-9",
+                "dispatch": {"structuredContent": {
+                    "conclusion": "success", "summary": "REVIEW: PASS",
+                    "check_run_id": 42}}}
+
+
+class ExplodingEngine:
+    def review(self, *args):
+        raise AssertionError("local engine must not run in this path")
+
+
+class GovernedHandlerTests(unittest.TestCase):
+    def test_denial_posts_nothing(self):
+        out = handle_pull_request(PAYLOAD, "d3", DeliveryStore(),
+                                  DenyingBackend(), engine=ExplodingEngine())
+        self.assertEqual(out["status"], "denied")
+        self.assertNotIn("conclusion", out)
+
+    def test_governed_dispatch_skips_local_engine(self):
+        out = handle_pull_request(PAYLOAD, "d4", DeliveryStore(),
+                                  GovernedBackend(), engine=ExplodingEngine())
+        self.assertEqual(out["status"], "reviewed")
+        self.assertTrue(out["dispatched"])
+        self.assertEqual(out["conclusion"], "success")
+        self.assertEqual(out["check_run_id"], 42)
+
 if __name__ == "__main__":
     unittest.main()
