@@ -54,6 +54,23 @@ def handle_pull_request(payload: dict, delivery_id: str, store, amw_backend,
                 "installation_id": installation_id},
     )
 
+    # Denied authorization: post nothing, ever.
+    if not receipt.get("authorized", True):
+        return {"status": "denied", "repo": repo, "pr": pr_number,
+                "head_sha": head_sha, "delivery_id": delivery_id,
+                "receipt": receipt}
+
+    # Governed mode: AMW already dispatched this call to the registered
+    # upstream tool (this service's /mcp endpoint), where the review ran
+    # and the check run was posted. Report the dispatch; post nothing here.
+    if receipt.get("mode") == "amw":
+        structured = (receipt.get("dispatch") or {}).get("structuredContent") or {}
+        return {"status": "reviewed", "repo": repo, "pr": pr_number,
+                "head_sha": head_sha, "delivery_id": delivery_id,
+                "check_run_id": structured.get("check_run_id"),
+                "conclusion": structured.get("conclusion", "neutral"),
+                "receipt": receipt, "dispatched": True}
+
     engine = engine or NullReviewEngine()
     verdict = engine.review(repo, pr_number, head_sha)
 
