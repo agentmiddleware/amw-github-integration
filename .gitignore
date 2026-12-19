@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.env
+*.pem
+*.key
+deliveries.sqlite3
+*.sqlite3
+.venv/
+dist/
+*.egg-info/
