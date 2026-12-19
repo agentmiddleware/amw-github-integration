@@ -1,8 +1,12 @@
-"""Webhook + OAuth callback server (stdlib http.server, no dependencies).
+"""Webhook + OAuth callback + MCP upstream server (stdlib http.server).
 
 Endpoints:
-  GET  /health                 -> {"ok": true, "version": ...}
+  GET  /health                 -> {"ok": true, "version": ..., "amw_mode": ...}
   POST /webhook                -> GitHub App webhooks (signature verified)
+  POST /mcp                    -> AMW upstream MCP endpoint: when AMW
+                                  dispatches the governed tool
+                                  github.engine_review, it lands here and
+                                  the review actually runs.
   GET  /auth/github/callback   -> OAuth App callback (code exchange)
 
 Run:  python -m amw_github.server
@@ -14,28 +18,33 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 from . import __version__
-from .amw_client import HttpAmwBackend, LocalReceiptBackend
+from .amw_client import GovernedAmwBackend, LocalReceiptBackend
 from .config import Config
 from .dedupe import DeliveryStore
-from .handlers import handle_pull_request
+from .handlers import NullReviewEngine, handle_pull_request
+from .mcp_server import handle_mcp
 from .oauth import exchange_code
 from .webhook import verify_signature
 
 
 def make_handler(config: Config, store: DeliveryStore, amw_backend):
+    engine = NullReviewEngine()
+
     class Handler(BaseHTTPRequestHandler):
-        def _json(self, code: int, obj: dict):
-            body = json.dumps(obj).encode()
+        def _json(self, code: int, obj):
+            body = json.dumps(obj).encode() if obj is not None else b""
             self.send_response(code)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            self.wfile.write(body)
+            if body:
+                self.wfile.write(body)
 
         def do_GET(self):
             parsed = urlparse(self.path)
             if parsed.path == "/health":
-                return self._json(200, {"ok": True, "version": __version__})
+                return self._json(200, {"ok": True, "version": __version__,
+                                        "amw_mode": amw_backend.mode})
             if parsed.path == "/auth/github/callback":
                 qs = parse_qs(parsed.query)
                 code = (qs.get("code") or [""])[0]
@@ -54,6 +63,17 @@ def make_handler(config: Config, store: DeliveryStore, amw_backend):
 
         def do_POST(self):
             parsed = urlparse(self.path)
+            if parsed.path == "/mcp":
+                length = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(length)
+                try:
+                    payload = json.loads(raw.decode() or "{}")
+                except json.JSONDecodeError:
+                    return self._json(400, {"error": "invalid json"})
+                response = handle_mcp(payload, engine)
+                if response is None:  # notification: acknowledge, no body
+                    return self._json(202, None)
+                return self._json(200, response)
             if parsed.path != "/webhook":
                 return self._json(404, {"error": "not found"})
             length = int(self.headers.get("Content-Length") or 0)
@@ -80,14 +100,20 @@ def make_handler(config: Config, store: DeliveryStore, amw_backend):
     return Handler
 
 
+def select_backend(config: Config):
+    """Governed only when fully configured (key + permit + tool name);
+    otherwise the local receipt backend. A half-configured live path must
+    never happen silently."""
+    if config.amw_governed_configured:
+        return GovernedAmwBackend(config.amw_api_base, config.amw_api_key,
+                                  config.amw_permit_id, config.amw_tool_name)
+    return LocalReceiptBackend()
+
+
 def main():
     config = Config.from_env()
     store = DeliveryStore(config.delivery_store_path)
-    if config.amw_api_key:
-        backend = HttpAmwBackend(config.amw_api_base, config.amw_api_key,
-                                 config.amw_authorize_path)
-    else:
-        backend = LocalReceiptBackend()
+    backend = select_backend(config)
     server = ThreadingHTTPServer((config.host, config.port),
                                  make_handler(config, store, backend))
     print(f"amw-github-integration {__version__} listening on "
